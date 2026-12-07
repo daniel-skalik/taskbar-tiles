@@ -14,7 +14,8 @@
       "interval":      { "every": "$refresh", "run": "claude-usage.ps1" },
       "flyout":        { "run": "claude-usage.ps1" },
       "action:open":   { "run": "claude-usage.ps1" },
-      "action:reload": { "run": "claude-usage.ps1" }
+      "action:reload": { "run": "claude-usage.ps1" },
+      "action:signin": { "run": "claude-usage.ps1" }
     }
   }
 }

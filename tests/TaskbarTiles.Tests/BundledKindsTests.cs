@@ -205,6 +205,44 @@ public class BundledKindsTests
         Assert.Contains("Pro and Max", outcome.ErrorMessage + outcome.ErrorDetails);
     }
 
+    /// <summary>Runs claude-usage.ps1 on Claude Code's login file with <paramref name="login"/> in it (null: no file). Only for logins without a token, so nothing is sent.</summary>
+    static async Task<ScriptResult> RunSignedOut(string hook, string? login, string action = "")
+    {
+        using var dir = new TempDir();
+        if (login is not null) File.WriteAllText(dir.File("login.json"), login);
+        return await RunBundled("claude-usage", "claude-usage.ps1", hook, JsonSerializer.Serialize(new { credentials = dir.File("login.json") }),
+            new Dictionary<string, string> { ["TILE_ID"] = "test-" + Guid.NewGuid().ToString("N"), ["TILE_ACTION"] = action });
+    }
+
+    [Theory]
+    [Trait("Category", "Integration")]
+    [InlineData("interval", "", null)]
+    [InlineData("interval", "", """{ "claudeAiOauth": { "accessToken": "", "refreshToken": "" } }""")]
+    [InlineData("action", "reload", "{}")]
+    public async Task Claude_usage_signed_out_is_a_normal_tile(string hook, string action, string? login)
+    {
+        var outcome = HookResults.ForTile(hook, await RunSignedOut(hook, login, action), TimeSpan.FromSeconds(30));
+
+        Assert.False(outcome.Failed, $"{outcome.ErrorMessage}\n{outcome.ErrorDetails}");
+        Assert.Empty(outcome.Warnings);
+        Assert.Equal("Claude usage", outcome.Value!.Title);
+        Assert.Equal("Click to sign in", outcome.Value.Subtitle);
+        Assert.NotNull(outcome.Value.Image);
+    }
+
+    [Fact]
+    [Trait("Category", "Integration")]
+    public async Task Claude_usage_signed_out_popup_offers_to_sign_in()
+    {
+        var outcome = HookResults.ForFlyout("flyout", await RunSignedOut("flyout", "{}"), TimeSpan.FromSeconds(30));
+
+        Assert.False(outcome.Failed, $"{outcome.ErrorMessage}\n{outcome.ErrorDetails}");
+        Assert.Empty(outcome.Warnings);
+        Assert.Equal("Claude Code is not signed in", outcome.Value!.Subtitle);
+        Assert.Equal(new[] { "reload", "signin" }, outcome.Value.Actions.Select(a => a.Id));
+        Assert.True(outcome.Value.Actions[1].Primary);
+    }
+
     /// <summary>Runs docker.ps1 on sample `docker ps` lines ("down": the engine is not running) instead of docker.</summary>
     static async Task<ScriptResult> RunDocker(string hook, string sample)
     {
