@@ -1,6 +1,6 @@
 # Taskbar Tiles bundled kind "claude-usage": your Claude plan's 5-hour and weekly usage limits, from the usage endpoint
 # Claude Code's /usage reads, signed in with Claude Code's login. Hooks (tile.json): interval, flyout, action:open,
-# action:reload.
+# action:reload, action:signin.
 # See docs/script-connectors.md.
 # Replaced on every install: copy this folder under a new name before changing it.
 # Settings: "credentials" (path to Claude Code's .credentials.json; default: %CLAUDE_CONFIG_DIR% or %USERPROFILE%\.claude).
@@ -40,13 +40,84 @@ function Find-Credentials {
     return Join-Path $dir '.credentials.json'
 }
 
+# Claude Code's login token; null when Claude Code is signed out (no file, or no token in it).
+function Get-Token {
+    $path = Find-Credentials
+    if (-not (Test-Path $path)) { return $null }
+    return (Get-Content $path -Raw | ConvertFrom-Json).claudeAiOauth.accessToken
+}
+
+# Claude Code's command line, also when its folder is not on PATH; null when it is not installed.
+function Find-Claude {
+    $command = Get-Command claude -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($command) { return $command.Source }
+    $path = Join-Path $env:USERPROFILE '.local\bin\claude.exe'
+    if (Test-Path $path) { return $path }
+    return $null
+}
+
+# claude.png next to this script as base64 PNG, with a status dot in the bottom-right corner when $dotColor (#RRGGBB)
+# is given. Null when the file is missing: the tile then keeps its glyph icon.
+function Get-LogoImage([string]$dotColor) {
+    $path = Join-Path $PSScriptRoot 'claude.png'
+    if (-not (Test-Path $path)) { return $null }
+    if (-not $dotColor) { return [Convert]::ToBase64String([IO.File]::ReadAllBytes($path)) }
+    Add-Type -AssemblyName System.Drawing
+    $logo = [System.Drawing.Image]::FromFile($path)
+    try {
+        $size = $logo.Width
+        $bitmap = New-Object System.Drawing.Bitmap $size, $size
+        $g = [System.Drawing.Graphics]::FromImage($bitmap)
+        $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+        $g.DrawImage($logo, 0, 0, $size, $size)
+        $d = [int]($size * 0.42); $x = $size - $d; $ring = [Math]::Max(2, [int]($size / 16))
+        $g.FillEllipse([System.Drawing.Brushes]::Black, $x - $ring, $x - $ring, $d + $ring, $d + $ring) # dark ring keeps the dot apart from the logo
+        $brush = New-Object System.Drawing.SolidBrush ([System.Drawing.ColorTranslator]::FromHtml($dotColor))
+        $g.FillEllipse($brush, $x, $x, $d - $ring, $d - $ring)
+        $g.Dispose(); $brush.Dispose()
+        $stream = New-Object System.IO.MemoryStream
+        $bitmap.Save($stream, [System.Drawing.Imaging.ImageFormat]::Png)
+        $bitmap.Dispose()
+        return [Convert]::ToBase64String($stream.ToArray())
+    } finally { $logo.Dispose() }
+}
+
+# The signed-out popup's button: runs Claude Code's own sign-in in a window the user can see and answer.
+if ($env:TILE_HOOK -eq 'action' -and $env:TILE_ACTION -eq 'signin') {
+    $claude = Find-Claude
+    if (-not $claude) { Start-Process 'https://code.claude.com/docs/en/setup'; exit 0 }
+    $command = "Write-Host 'Sign in to Claude Code for the Taskbar Tiles Claude usage tile:'; & '$($claude.Replace("'", "''"))' auth login"
+    # The login must land in the file the "credentials" setting names.
+    if ($settings -and $settings.credentials) { $env:CLAUDE_CONFIG_DIR = Split-Path ([string]$settings.credentials) }
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
+    Start-Process powershell.exe -ArgumentList '-NoProfile', '-NoExit', '-EncodedCommand', $encoded
+    exit 0
+}
+
+# Signed out is a normal state, not an error: the tile and its popup offer to sign in.
+$token = if ($env:TILE_CLAUDE_USAGE_RESPONSE) { 'test' } else { Get-Token }
+if (-not $token) {
+    if ($env:TILE_HOOK -eq 'flyout') {
+        $installed = Find-Claude
+        $state = @{
+            title    = 'Claude usage'
+            subtitle = 'Claude Code is not signed in'
+            tint     = '#D97757'
+            rows     = @(if ($installed) { 'Sign in opens a window that runs claude auth login.' } else { 'This tile uses the sign-in of Claude Code, which is not installed.' })
+            actions  = @(@{ id = 'reload'; label = 'Refresh now' }, @{ id = 'signin'; label = $(if ($installed) { 'Sign in' } else { 'Get Claude Code' }); primary = $true })
+        }
+    } else {
+        $state = @{ title = 'Claude usage'; subtitle = 'Click to sign in'; tooltip = 'Claude Code is not signed in'; icon = @{ glyph = 'clock'; color = 'neutral' } }
+    }
+    $image = Get-LogoImage ''
+    if ($image) { $state.image = $image }
+    $state | ConvertTo-Json -Depth 5 -Compress
+    exit 0
+}
+
 # The endpoint's JSON as text; throws with a message for the tile.
 function Get-Usage {
     if ($env:TILE_CLAUDE_USAGE_RESPONSE) { return Get-Content $env:TILE_CLAUDE_USAGE_RESPONSE -Raw }
-    $path = Find-Credentials
-    if (-not (Test-Path $path)) { throw "Not signed in: $path not found. Sign in to Claude Code first." }
-    $token = (Get-Content $path -Raw | ConvertFrom-Json).claudeAiOauth.accessToken
-    if (-not $token) { throw "No Claude login in $path. Sign in to Claude Code with your Claude account." }
     try {
         $response = Invoke-WebRequest -UseBasicParsing -TimeoutSec 8 -Uri 'https://api.anthropic.com/api/oauth/usage' `
             -Headers @{ Authorization = "Bearer $token"; 'anthropic-beta' = 'oauth-2025-04-20' }
@@ -134,32 +205,6 @@ $hourPace = Get-Expected5h $hourReset; $weekPace = Get-ExpectedWeek $weekReset
 $hourForecast = Get-Forecast $hour $hourReset 5; $weekForecast = Get-Forecast $week $weekReset (7 * 24)
 $updated = "Updated $($fetchedAt.ToLocalTime().ToString('HH:mm'))"
 if ($stale) { $updated += " ($stale)" }
-
-# claude.png next to this script as base64 PNG, with a status dot in the bottom-right corner when $dotColor (#RRGGBB)
-# is given. Null when the file is missing: the tile then keeps its glyph icon.
-function Get-LogoImage([string]$dotColor) {
-    $path = Join-Path $PSScriptRoot 'claude.png'
-    if (-not (Test-Path $path)) { return $null }
-    if (-not $dotColor) { return [Convert]::ToBase64String([IO.File]::ReadAllBytes($path)) }
-    Add-Type -AssemblyName System.Drawing
-    $logo = [System.Drawing.Image]::FromFile($path)
-    try {
-        $size = $logo.Width
-        $bitmap = New-Object System.Drawing.Bitmap $size, $size
-        $g = [System.Drawing.Graphics]::FromImage($bitmap)
-        $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
-        $g.DrawImage($logo, 0, 0, $size, $size)
-        $d = [int]($size * 0.42); $x = $size - $d; $ring = [Math]::Max(2, [int]($size / 16))
-        $g.FillEllipse([System.Drawing.Brushes]::Black, $x - $ring, $x - $ring, $d + $ring, $d + $ring) # dark ring keeps the dot apart from the logo
-        $brush = New-Object System.Drawing.SolidBrush ([System.Drawing.ColorTranslator]::FromHtml($dotColor))
-        $g.FillEllipse($brush, $x, $x, $d - $ring, $d - $ring)
-        $g.Dispose(); $brush.Dispose()
-        $stream = New-Object System.IO.MemoryStream
-        $bitmap.Save($stream, [System.Drawing.Imaging.ImageFormat]::Png)
-        $bitmap.Dispose()
-        return [Convert]::ToBase64String($stream.ToArray())
-    } finally { $logo.Dispose() }
-}
 
 if ($env:TILE_HOOK -eq 'flyout') {
     $rows = @()
