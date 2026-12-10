@@ -23,13 +23,13 @@ Small live tiles next to your app icons, showing what's playing, your Claude usa
 
 Made for Windows 11 (64-bit). A lightweight taskbar widget app, unlike the Windows Widgets board: everything stays on the taskbar itself, in its own small windows, so Windows updates don't break it.
 
-## What's new in 1.1.0
+## What's new in 1.2.0
 
-- **Google Calendar:** your next meeting with a countdown, the time left in the current one, and today's and tomorrow's events; click one to join its Meet, Zoom or Teams call.
-- **GitHub:** pull requests waiting for your review, yours sorted by what they wait on, Actions runs, notifications and assigned issues.
-- **Linear**, **To do** (a Markdown file) and **Clipboard Save**.
-- **Claude usage** draws the week on its bar when your plan has no 5-hour limit.
-- Tiles hide for full-screen windows on every monitor, also after you click into another monitor.
+- **The + picker** shows each tile kind with its icon, its whole description and a check mark on the ones you already have.
+- **Tiles can shrink to just their icon** when they have nothing to say: **Google Calendar** does once today's events are over.
+- **Claude usage** offers a **Sign in** button when Claude Code is signed out, instead of an error.
+- Popups have a darker backdrop, like the Windows flyouts.
+- Each release now lists the zip's SHA-256, so you can check your download.
 
 ## Install
 
